@@ -64,10 +64,7 @@ document.addEventListener('DOMContentLoaded', () => {
         { saturation: 95, lightness: 68 },
         { saturation: 50, lightness: 84 }
     ];
-    const SETTINGS_STORAGE_KEY = 'hanax-u-settings-v1';
-    const MAPPING_HISTORY_STORAGE_KEY = 'hanax-u-mapping-history-v1';
-    const MAX_MAPPING_HISTORY_PER_SPEAKER = 5;
-    let mappingHistory = readStoredValue(MAPPING_HISTORY_STORAGE_KEY, {});
+    let mappingHistory = HANAX_SETTINGS_STORAGE.loadMappingHistory(window.localStorage);
 
     restoreSavedSettings();
 
@@ -650,28 +647,8 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    function readStoredValue(key, fallback) {
-        try {
-            const raw = window.localStorage.getItem(key);
-            if (!raw) return fallback;
-            const parsed = JSON.parse(raw);
-            return parsed && typeof parsed === 'object' ? parsed : fallback;
-        } catch (error) {
-            console.warn('保存済み設定を読み込めませんでした。', error);
-            return fallback;
-        }
-    }
-
-    function writeStoredValue(key, value) {
-        try {
-            window.localStorage.setItem(key, JSON.stringify(value));
-        } catch (error) {
-            console.warn('設定を保存できませんでした。', error);
-        }
-    }
-
     function restoreSavedSettings() {
-        const saved = readStoredValue(SETTINGS_STORAGE_KEY, {});
+        const saved = HANAX_SETTINGS_STORAGE.loadSettings(window.localStorage);
         const inputs = saved.inputs || {};
         const inputElements = {
             bpm: bpmInput,
@@ -706,7 +683,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function saveSettings() {
-        writeStoredValue(SETTINGS_STORAGE_KEY, {
+        HANAX_SETTINGS_STORAGE.saveSettings(window.localStorage, {
             inputs: {
                 bpm: bpmInput.value,
                 portamentoLengthMs: portamentoInput.value,
@@ -729,27 +706,12 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function getMappingHistory(speakerId) {
-        const history = mappingHistory[speakerId];
-        if (!Array.isArray(history)) return [];
-
-        const singers = new Set();
-        return history.filter(entry => {
-            if (!entry || typeof entry.singer !== 'string' || singers.has(entry.singer)) {
-                return false;
-            }
-            singers.add(entry.singer);
-            return true;
-        });
+        return HANAX_SETTINGS_STORAGE.getMappingHistory(mappingHistory, speakerId);
     }
 
     function rememberMapping(speakerId, mapping) {
-        const existing = getMappingHistory(speakerId);
-        const withoutSameSinger = existing.filter(entry => entry.singer !== mapping.singer);
-        mappingHistory = {
-            ...mappingHistory,
-            [speakerId]: [mapping, ...withoutSameSinger].slice(0, MAX_MAPPING_HISTORY_PER_SPEAKER)
-        };
-        writeStoredValue(MAPPING_HISTORY_STORAGE_KEY, mappingHistory);
+        mappingHistory = HANAX_SETTINGS_STORAGE.rememberMapping(mappingHistory, speakerId, mapping);
+        HANAX_SETTINGS_STORAGE.saveMappingHistory(window.localStorage, mappingHistory);
     }
 
     function saveOutputSettings() {

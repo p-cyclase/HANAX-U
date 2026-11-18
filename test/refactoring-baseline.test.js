@@ -23,6 +23,17 @@ const {
     buildResynchronizedOutput,
     buildLog
 } = require('../ustx-organization.js');
+const {
+    settingsKey,
+    mappingHistoryKey,
+    maxMappingHistoryPerSpeaker,
+    loadSettings,
+    saveSettings,
+    loadMappingHistory,
+    saveMappingHistory,
+    getMappingHistory,
+    rememberMapping
+} = require('../settings-storage.js');
 
 test('ファイル命名規則: 4種類の形式とsingerパスを処理する', () => {
     const options = {
@@ -133,4 +144,51 @@ test('USTX整頓: ログに入力名と出力設定を記録する', () => {
     assert.match(log, /file: resync_success\.ustx/);
     assert.match(log, /track_name_format: number-singer/);
     assert.match(log, /zip_content: TXTのみ/);
+});
+
+function createMemoryStorage() {
+    const values = new Map();
+    return {
+        getItem(key) {
+            return values.has(key) ? values.get(key) : null;
+        },
+        setItem(key, value) {
+            values.set(key, String(value));
+        }
+    };
+}
+
+test('設定保存: 保存済み設定を同じ値で復元する', () => {
+    const storage = createMemoryStorage();
+    const settings = {
+        inputs: { bpm: '200', fbHz: '150' },
+        trackNameFormat: 'number-singer',
+        includeLab: true
+    };
+
+    saveSettings(storage, settings);
+    assert.equal(JSON.parse(storage.getItem(settingsKey)).inputs.bpm, '200');
+    assert.deepEqual(loadSettings(storage), settings);
+    assert.deepEqual(loadSettings(createMemoryStorage()), {});
+});
+
+test('話者マッピング履歴: 同じsingerは更新し、話者ごとに最大5件を保つ', () => {
+    const speakerId = 'speaker-style';
+    let history = {};
+    history = rememberMapping(history, speakerId, { singer: 'Mimori', phonemizer: 'DEFAULT', renderer: 'CLASSIC' });
+    history = rememberMapping(history, speakerId, { singer: 'Mimori', phonemizer: 'JA', renderer: 'WORLDLINE-R' });
+    assert.deepEqual(getMappingHistory(history, speakerId), [
+        { singer: 'Mimori', phonemizer: 'JA', renderer: 'WORLDLINE-R' }
+    ]);
+
+    for (let index = 0; index < 6; index += 1) {
+        history = rememberMapping(history, speakerId, { singer: `Singer${index}`, phonemizer: 'DEFAULT', renderer: 'CLASSIC' });
+    }
+    assert.equal(getMappingHistory(history, speakerId).length, maxMappingHistoryPerSpeaker);
+    assert.equal(getMappingHistory(history, speakerId)[0].singer, 'Singer5');
+
+    const storage = createMemoryStorage();
+    saveMappingHistory(storage, history);
+    assert.deepEqual(loadMappingHistory(storage), history);
+    assert.ok(storage.getItem(mappingHistoryKey));
 });
