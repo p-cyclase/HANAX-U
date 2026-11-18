@@ -27,27 +27,10 @@ function exportNoteSequenceToUstx(noteSequence, options = {}) {
     return hanaxExporter.exportNoteSequenceToUstx(noteSequence, options);
 }
 
-function resolveExportOptions(options = {}) {
-    return hanaxExporter.resolveOptions(options);
-}
-
-function parseDialogueLines(data) {
-    return hanaxImporter.parseDialogueLines(data);
-}
-
-function convertCinkToUstx(data, options = {}) {
-    const prosodyProject = importCinkToProsodyProject(data);
-    const noteSequence = generateNoteSequence(prosodyProject, options);
-    return { ...exportNoteSequenceToUstx(noteSequence, options), stats: noteSequence.stats };
-}
-
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         importCinkToProsodyProject,
         generateNoteSequence,
-        exportNoteSequenceToUstx,
-        resolveExportOptions,
-        convertCinkToUstx,
-        parseDialogueLines
+        exportNoteSequenceToUstx
     };
 }

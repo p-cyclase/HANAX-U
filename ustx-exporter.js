@@ -50,7 +50,7 @@ const HANAX_USTX_EXPORTER = (() => {
         const singerMappings = options.singerMappings && typeof options.singerMappings === 'object' ? options.singerMappings : {};
         const trackNameFormat = ['number', 'number-singer', 'number-text', 'number-singer-text'].includes(options.trackNameFormat)
             ? options.trackNameFormat : 'number';
-        return { expressionValues, normalize: expressionValues.norm, singerMappings, trackNameFormat };
+        return { expressionValues, singerMappings, trackNameFormat };
     }
 
     function resolveSingerMapping(line, singerMappings) {
