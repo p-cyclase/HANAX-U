@@ -34,6 +34,12 @@ const {
     getMappingHistory,
     rememberMapping
 } = require('../settings-storage.js');
+global.createOutputTrackName = createOutputTrackName;
+const {
+    importCinkToProsodyProject,
+    generateNoteSequence,
+    exportNoteSequenceToUstx
+} = require('../converter.js');
 
 test('ファイル命名規則: 4種類の形式とsingerパスを処理する', () => {
     const options = {
@@ -191,4 +197,98 @@ test('話者マッピング履歴: 同じsingerは更新し、話者ごとに最
     saveMappingHistory(storage, history);
     assert.deepEqual(loadMappingHistory(storage), history);
     assert.ok(storage.getItem(mappingHistoryKey));
+});
+
+function readJsonFixture(name) {
+    return JSON.parse(fs.readFileSync(path.join(__dirname, name), 'utf8'));
+}
+
+function summarizeProsody(project) {
+    return project.lines.map(line => ({
+        text: line.text,
+        moras: line.accent_phrases.flatMap(phrase => (phrase.moras || []).map(mora => ({
+            text: mora.text || mora.hira || '',
+            accent: mora.accent || 0
+        })))
+    }));
+}
+
+function summarizeNotes(noteSequence) {
+    return noteSequence.noteParts.map(part => part.notes.map(note => ({
+        position: note.position,
+        duration: note.duration,
+        tone: note.tone,
+        lyric: note.lyric,
+        pitch: note.pitch
+    })));
+}
+
+const normalConversionOptions = Object.freeze({
+    bpm: 200,
+    portamentoLengthMs: 75,
+    alpha: 3,
+    beta: 20,
+    fbHz: 150,
+    phraseMagnitude: 0.35,
+    accentMagnitude: 0.45,
+    phraseResetThresholdSemitones: 1.5,
+    phraseCommandThresholdSemitones: 2.5
+});
+
+test('通常変換: CINK・VOICEVOXを同じモーラとノート列へ正規化する', () => {
+    const cinkProject = importCinkToProsodyProject(readJsonFixture('normal_success.cink'));
+    const voicevoxProject = importCinkToProsodyProject(readJsonFixture('normal_success.vvproj'));
+    const cinkNotes = generateNoteSequence(cinkProject, normalConversionOptions);
+    const voicevoxNotes = generateNoteSequence(voicevoxProject, normalConversionOptions);
+
+    assert.deepEqual(summarizeProsody(cinkProject), summarizeProsody(voicevoxProject));
+    assert.deepEqual(summarizeNotes(cinkNotes), summarizeNotes(voicevoxNotes));
+});
+
+test('通常変換: Exporterは話者マッピング・命名規則・内部nameをUSTXデータへ反映する', () => {
+    const project = importCinkToProsodyProject(readJsonFixture('normal_success.cink'));
+    const sequence = generateNoteSequence(project, normalConversionOptions);
+    const mapping = {
+        [project.lines[0].speaker_id]: {
+            singer: 'Bank\\Mimori',
+            phonemizer: 'OpenUtau.Plugin.Builtin.JapanesePresampPhonemizer',
+            renderer: 'WORLDLINE-R'
+        }
+    };
+    const { ustxDict } = exportNoteSequenceToUstx(sequence, {
+        projectName: 'normal_success',
+        singerMappings: mapping,
+        trackNameFormat: 'number-singer',
+        expressionValues: { norm: 50 }
+    });
+
+    assert.equal(ustxDict.name, 'normal_success');
+    assert.equal(ustxDict.tracks[0].singer, 'Bank\\Mimori');
+    assert.equal(ustxDict.tracks[0].track_name, '001_Mimori');
+    assert.equal(ustxDict.tracks[0].phonemizer, 'OpenUtau.Plugin.Builtin.JapanesePresampPhonemizer');
+    assert.equal(ustxDict.tracks[0].renderer_settings.renderer, 'WORLDLINE-R');
+    assert.equal(ustxDict.expressions.norm.default_value, 50);
+    assert.deepEqual(ustxDict.voice_parts[0].notes[0].vibrato, {
+        length: 0,
+        period: 200,
+        depth: 0,
+        in: 0,
+        out: 0,
+        shift: 0,
+        drift: 0,
+        vol_link: 0
+    });
+
+    global.jsyaml = yaml;
+    try {
+        const browserYaml = exportNoteSequenceToUstx(sequence, {
+            projectName: 'normal_success',
+            singerMappings: mapping,
+            trackNameFormat: 'number-singer',
+            expressionValues: { norm: 50 }
+        }).ustxYaml;
+        assert.deepEqual(yaml.load(browserYaml), ustxDict);
+    } finally {
+        delete global.jsyaml;
+    }
 });
