@@ -64,8 +64,6 @@ document.addEventListener('DOMContentLoaded', () => {
         { saturation: 95, lightness: 68 },
         { saturation: 50, lightness: 84 }
     ];
-    const LAB_TIME_UNITS_PER_SECOND = 10_000_000;
-    const USTX_TICKS_PER_QUARTER = 480;
     const SETTINGS_STORAGE_KEY = 'hanax-u-settings-v1';
     const MAPPING_HISTORY_STORAGE_KEY = 'hanax-u-mapping-history-v1';
     const MAX_MAPPING_HISTORY_PER_SPEAKER = 5;
@@ -886,7 +884,12 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             const includeLab = zipContentInput.checked;
             const baseName = getInputBaseName(currentFile);
-            const output = buildResynchronizedOutput(resyncProject, getTrackNameFormat(), includeLab);
+            const trackNameFormat = getTrackNameFormat();
+            const output = HANAX_USTX_ORGANIZATION.buildResynchronizedOutput(resyncProject, {
+                format: trackNameFormat,
+                includeLab,
+                yaml: jsyaml
+            });
             const zip = new JSZip();
             zip.file(`${baseName}.ustx`, output.ustxYaml);
             output.tracks.forEach(track => {
@@ -894,7 +897,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 zip.file(`${outputStem}.txt`, track.text);
                 if (includeLab) zip.file(`${outputStem}.lab`, track.lab.content);
             });
-            zip.file(`Log/${baseName}_ustx-organization.log`, buildResyncLog(baseName, output, includeLab));
+            zip.file(`Log/${baseName}_ustx-organization.log`, HANAX_USTX_ORGANIZATION.buildLog({
+                sourceFileName: currentFile.name,
+                baseName,
+                output,
+                includeLab,
+                trackNameFormat
+            }));
             const blob = await zip.generateAsync({ type: 'blob' });
             triggerDownload(blob, `${baseName}.zip`);
             saveOutputSettings();
@@ -921,10 +930,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 throw new Error(`LABの${index + 1}番目のノート時刻が正しくありません。`);
             }
 
-            const label = getLabLabel(note.lyric, carriedLabel);
+            const label = HANAX_LAB_LABELS.getLabLabel(note.lyric, carriedLabel);
             carriedLabel = label;
-            const start = formatLabTime(ticksToLabTime(startTick, bpm));
-            const end = formatLabTime(ticksToLabTime(endTick, bpm));
+            const start = HANAX_LAB_TIME.formatLabTime(HANAX_LAB_TIME.ticksToLabTime(startTick, bpm));
+            const end = HANAX_LAB_TIME.formatLabTime(HANAX_LAB_TIME.ticksToLabTime(endTick, bpm));
             return `${start} ${end} ${label}`;
         });
 
@@ -941,218 +950,11 @@ document.addEventListener('DOMContentLoaded', () => {
         } catch (_) {
             throw new Error('USTXのYAML形式が正しくありません。');
         }
-        return validateResyncProject(data);
-    }
-
-    function validateResyncProject(data) {
-        if (!data || typeof data !== 'object' || Array.isArray(data)) {
-            throw new Error('USTXプロジェクトの内容が正しくありません。');
-        }
-        if (!Array.isArray(data.tracks) || !Array.isArray(data.voice_parts)) {
-            throw new Error('USTXにトラックまたはボイスパートが見つかりません。');
-        }
-        const resolution = Number(data.resolution || USTX_TICKS_PER_QUARTER);
-        if (!Number.isFinite(resolution) || resolution <= 0) {
-            throw new Error('USTXのresolutionが正しくありません。');
-        }
-        if (!Array.isArray(data.tempos) || data.tempos.length === 0) {
-            throw new Error('USTXにテンポ情報が見つかりません。');
-        }
-        const tempos = data.tempos.map((tempo, index) => {
-            const position = Number(tempo?.position);
-            const bpm = Number(tempo?.bpm);
-            if (!Number.isFinite(position) || position < 0 || !Number.isFinite(bpm) || bpm <= 0) {
-                throw new Error(`USTXの${index + 1}番目のテンポが正しくありません。`);
-            }
-            return { position, bpm };
-        }).sort((a, b) => a.position - b.position);
-        if (tempos[0].position !== 0) {
-            throw new Error('USTXの先頭テンポが0 ticksに設定されていません。');
-        }
-
-        const tracks = data.tracks.map((track, index) => {
-            if (!track || typeof track !== 'object') {
-                throw new Error(`USTXの${index + 1}番目のトラックが正しくありません。`);
-            }
-            return { index, singer: typeof track.singer === 'string' ? track.singer : '', originalName: String(track.track_name ?? '') };
-        });
-        const partsByTrack = tracks.map(() => []);
-        data.voice_parts.forEach((part, partIndex) => {
-            const trackIndex = Number(part?.track_no);
-            const position = Number(part?.position);
-            if (!Number.isInteger(trackIndex) || trackIndex < 0 || trackIndex >= tracks.length || !Number.isFinite(position) || position < 0 || !Array.isArray(part?.notes)) {
-                throw new Error(`USTXの${partIndex + 1}番目のボイスパートが正しくありません。`);
-            }
-            const notes = part.notes.map((note, noteIndex) => {
-                const notePosition = Number(note?.position);
-                const duration = Number(note?.duration);
-                if (!Number.isFinite(notePosition) || notePosition < 0 || !Number.isFinite(duration) || duration <= 0) {
-                    throw new Error(`USTXのパート${partIndex + 1}・ノート${noteIndex + 1}の位置または長さが正しくありません。`);
-                }
-                return { position: position + notePosition, duration, lyric: String(note?.lyric ?? ''), partIndex, noteIndex };
-            });
-            partsByTrack[trackIndex].push({ partIndex, position, name: String(part.name ?? ''), notes });
-        });
-
-        const normalizedTracks = tracks.map(track => {
-            const parts = partsByTrack[track.index].sort((a, b) => a.position - b.position || a.partIndex - b.partIndex);
-            const notes = parts.flatMap(part => part.notes).sort((a, b) => a.position - b.position || a.partIndex - b.partIndex || a.noteIndex - b.noteIndex);
-            let previousEnd = 0;
-            notes.forEach((note, index) => {
-                if (index > 0 && note.position < previousEnd) {
-                    throw new Error(`トラック${track.index + 1}に重なるノートがあります。重なるノートは別トラックへ分けてください。`);
-                }
-                previousEnd = note.position + note.duration;
-            });
-            return { ...track, parts, notes };
-        });
-        return { data, resolution, tempos, tracks: normalizedTracks };
-    }
-
-    function buildResynchronizedOutput(project, format, includeLab) {
-        const outputDict = jsyaml.load(jsyaml.dump(project.data, { noRefs: true }));
-        const tracks = project.tracks.map(track => {
-            const text = track.parts.map(part => part.name).join('');
-            const trackName = createOutputTrackName(track.index, {
-                text,
-                singer: track.singer,
-                fallbackSinger: 'singer',
-                format,
-            });
-            outputDict.tracks[track.index].track_name = trackName;
-            const lab = includeLab ? buildResyncLabFile(track.notes, project.tempos, project.resolution) : null;
-            const warnings = [];
-            if (track.parts.length === 0) warnings.push('ボイスパートがありません。空のTXTを出力しました。');
-            track.parts.forEach(part => {
-                if (!part.name) warnings.push(`パート${part.partIndex + 1}のアイテム名が空です。`);
-            });
-            return { ...track, text, trackName, lab, warnings };
-        });
-        return {
-            ustxYaml: jsyaml.dump(outputDict, { noRefs: true, lineWidth: -1 }),
-            tracks,
-            internalName: String(project.data.name ?? ''),
-            tempoCount: project.tempos.length
-        };
-    }
-
-    function buildResyncLabFile(notes, tempos, resolution) {
-        let carriedLabel = 'sil';
-        let cursor = 0;
-        const warnings = [];
-        const rows = [];
-        const appendRow = (startTick, endTick, label) => {
-            if (endTick <= startTick) return;
-            rows.push(`${formatLabTime(ticksToLabTimeWithTempos(startTick, tempos, resolution))} ${formatLabTime(ticksToLabTimeWithTempos(endTick, tempos, resolution))} ${label}`);
-        };
-        notes.forEach((note, index) => {
-            if (note.position > cursor) {
-                appendRow(cursor, note.position, 'sil');
-                carriedLabel = 'sil';
-            }
-            const label = getLabLabel(note.lyric, carriedLabel);
-            appendRow(note.position, note.position + note.duration, label);
-            carriedLabel = label;
-            cursor = note.position + note.duration;
-        });
-        return { content: `${rows.join('\n')}${rows.length ? '\n' : ''}`, labelCount: rows.length, warnings };
-    }
-
-    function ticksToLabTimeWithTempos(targetTick, tempos, resolution) {
-        let elapsed = 0;
-        for (let index = 0; index < tempos.length; index += 1) {
-            const tempo = tempos[index];
-            const nextPosition = tempos[index + 1]?.position ?? targetTick;
-            if (targetTick <= tempo.position) break;
-            const end = Math.min(targetTick, nextPosition);
-            if (end > tempo.position) {
-                elapsed += ((end - tempo.position) * 60 * LAB_TIME_UNITS_PER_SECOND) / (resolution * tempo.bpm);
-            }
-            if (targetTick <= nextPosition) break;
-        }
-        return Math.round(elapsed);
-    }
-
-    function buildResyncLog(baseName, output, includeLab) {
-        const lines = [
-            'HANAX-U USTX Organization Log',
-            `Generated (UTC): ${new Date().toISOString()}`,
-            '',
-            '[Source]',
-            `file: ${currentFile.name}`,
-            'format: USTX organization',
-            `internal_name: ${output.internalName || '(not set)'}`,
-            `tempo_entries: ${output.tempoCount}`,
-            '',
-            '[Output settings]',
-            `track_name_format: ${getTrackNameFormat()}`,
-            `zip_content: ${includeLab ? 'TXT・LAB' : 'TXTのみ'}`,
-            `ustx: ${baseName}.ustx`,
-            '',
-            '[Tracks]'
-        ];
-        output.tracks.forEach(track => {
-            lines.push(`- ${track.trackName}`);
-            lines.push(`  original_track_name: ${track.originalName || '(not set)'}`);
-            lines.push(`  singer: ${track.singer || '(not set)'}`);
-            lines.push(`  text_file: Export/${baseName}_${track.trackName}.txt`);
-            lines.push(`  text: ${track.text}`);
-            track.warnings.forEach(warning => lines.push(`  warning: ${warning}`));
-            if (includeLab) {
-                lines.push(`  lab_file: Export/${baseName}_${track.trackName}.lab`);
-                lines.push(`  lab_labels: ${track.lab.labelCount}`);
-                track.lab.warnings.forEach(warning => lines.push(`  lab_warning: note ${warning.noteIndex}, position ${warning.position}, lyric ${JSON.stringify(warning.lyric)}, replaced with sil (${warning.reason})`));
-            }
-        });
-        return `${lines.join('\n')}\n`;
-    }
-
-    function ticksToLabTime(tick, bpm) {
-        return Math.round((tick * 60 * LAB_TIME_UNITS_PER_SECOND) / (USTX_TICKS_PER_QUARTER * Number(bpm)));
-    }
-
-    function formatLabTime(value) {
-        return String(value).padStart(5, '0');
+        return HANAX_USTX_ORGANIZATION.validateProject(data);
     }
 
     function getTrackNameFormat() {
         return Array.from(trackNameFormatInputs).find(input => input.checked)?.value || 'number';
-    }
-
-    function getLabLabel(lyric, carriedLabel) {
-        if (lyric === 'R') return 'sil';
-
-        const sourceLyric = String(lyric || '');
-        const hiragana = toHiragana(sourceLyric.normalize('NFKC'));
-        const characters = Array.from(hiragana);
-        // Search backwards so suffixes such as "あ↑" use the underlying kana.
-        // Non-kana aliases (including + and VC notation) use the preceding label.
-        for (let index = characters.length - 1; index >= 0; index -= 1) {
-            const character = characters[index];
-            if (character === 'ん') return 'N';
-            const vowel = getVowelFromKana(character);
-            if (vowel) return vowel;
-        }
-
-        return carriedLabel || 'sil';
-    }
-
-    function toHiragana(text) {
-        return Array.from(text, character => {
-            const code = character.codePointAt(0);
-            return code >= 0x30A1 && code <= 0x30F6 ? String.fromCodePoint(code - 0x60) : character;
-        }).join('');
-    }
-
-    function getVowelFromKana(character) {
-        const vowelGroups = {
-            a: 'ぁあかがさざただなはばぱまやらわゎゃ',
-            i: 'ぃいきぎしじちぢにひびぴみりゐ',
-            u: 'ぅうくぐすずつづぬふぶぷむゆるゔゅ',
-            e: 'ぇえけげせぜてでねへべぺめれゑ',
-            o: 'ぉおこごそぞとどのほぼぽもよろをょ'
-        };
-        return Object.entries(vowelGroups).find(([, characters]) => characters.includes(character))?.[0] || '';
     }
 
     function triggerDownload(blob, outputFileName) {
