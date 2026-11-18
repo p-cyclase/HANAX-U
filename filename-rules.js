@@ -45,3 +45,7 @@ function createOutputTrackName(index, options = {}) {
 
     return textFragment ? ordinal + '_' + resolvedSinger + '_' + textFragment : ordinal + '_' + resolvedSinger;
 }
+
+if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { FILE_NAME_RULES, filenameFragment, singerFilenameFragment, createOutputTrackName };
+}

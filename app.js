@@ -64,8 +64,6 @@ document.addEventListener('DOMContentLoaded', () => {
         { saturation: 95, lightness: 68 },
         { saturation: 50, lightness: 84 }
     ];
-    const LAB_TIME_UNITS_PER_SECOND = 10_000_000;
-    const USTX_TICKS_PER_QUARTER = 480;
     const SETTINGS_STORAGE_KEY = 'hanax-u-settings-v1';
     const MAPPING_HISTORY_STORAGE_KEY = 'hanax-u-mapping-history-v1';
     const MAX_MAPPING_HISTORY_PER_SPEAKER = 5;
@@ -921,10 +919,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 throw new Error(`LABの${index + 1}番目のノート時刻が正しくありません。`);
             }
 
-            const label = getLabLabel(note.lyric, carriedLabel);
+            const label = HANAX_LAB_LABELS.getLabLabel(note.lyric, carriedLabel);
             carriedLabel = label;
-            const start = formatLabTime(ticksToLabTime(startTick, bpm));
-            const end = formatLabTime(ticksToLabTime(endTick, bpm));
+            const start = HANAX_LAB_TIME.formatLabTime(HANAX_LAB_TIME.ticksToLabTime(startTick, bpm));
+            const end = HANAX_LAB_TIME.formatLabTime(HANAX_LAB_TIME.ticksToLabTime(endTick, bpm));
             return `${start} ${end} ${label}`;
         });
 
@@ -951,7 +949,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!Array.isArray(data.tracks) || !Array.isArray(data.voice_parts)) {
             throw new Error('USTXにトラックまたはボイスパートが見つかりません。');
         }
-        const resolution = Number(data.resolution || USTX_TICKS_PER_QUARTER);
+        const resolution = Number(data.resolution || HANAX_LAB_TIME.defaultResolution);
         if (!Number.isFinite(resolution) || resolution <= 0) {
             throw new Error('USTXのresolutionが正しくありません。');
         }
@@ -1043,34 +1041,19 @@ document.addEventListener('DOMContentLoaded', () => {
         const rows = [];
         const appendRow = (startTick, endTick, label) => {
             if (endTick <= startTick) return;
-            rows.push(`${formatLabTime(ticksToLabTimeWithTempos(startTick, tempos, resolution))} ${formatLabTime(ticksToLabTimeWithTempos(endTick, tempos, resolution))} ${label}`);
+            rows.push(`${HANAX_LAB_TIME.formatLabTime(HANAX_LAB_TIME.ticksToLabTimeWithTempos(startTick, tempos, resolution))} ${HANAX_LAB_TIME.formatLabTime(HANAX_LAB_TIME.ticksToLabTimeWithTempos(endTick, tempos, resolution))} ${label}`);
         };
         notes.forEach((note, index) => {
             if (note.position > cursor) {
                 appendRow(cursor, note.position, 'sil');
                 carriedLabel = 'sil';
             }
-            const label = getLabLabel(note.lyric, carriedLabel);
+            const label = HANAX_LAB_LABELS.getLabLabel(note.lyric, carriedLabel);
             appendRow(note.position, note.position + note.duration, label);
             carriedLabel = label;
             cursor = note.position + note.duration;
         });
         return { content: `${rows.join('\n')}${rows.length ? '\n' : ''}`, labelCount: rows.length, warnings };
-    }
-
-    function ticksToLabTimeWithTempos(targetTick, tempos, resolution) {
-        let elapsed = 0;
-        for (let index = 0; index < tempos.length; index += 1) {
-            const tempo = tempos[index];
-            const nextPosition = tempos[index + 1]?.position ?? targetTick;
-            if (targetTick <= tempo.position) break;
-            const end = Math.min(targetTick, nextPosition);
-            if (end > tempo.position) {
-                elapsed += ((end - tempo.position) * 60 * LAB_TIME_UNITS_PER_SECOND) / (resolution * tempo.bpm);
-            }
-            if (targetTick <= nextPosition) break;
-        }
-        return Math.round(elapsed);
     }
 
     function buildResyncLog(baseName, output, includeLab) {
@@ -1107,52 +1090,8 @@ document.addEventListener('DOMContentLoaded', () => {
         return `${lines.join('\n')}\n`;
     }
 
-    function ticksToLabTime(tick, bpm) {
-        return Math.round((tick * 60 * LAB_TIME_UNITS_PER_SECOND) / (USTX_TICKS_PER_QUARTER * Number(bpm)));
-    }
-
-    function formatLabTime(value) {
-        return String(value).padStart(5, '0');
-    }
-
     function getTrackNameFormat() {
         return Array.from(trackNameFormatInputs).find(input => input.checked)?.value || 'number';
-    }
-
-    function getLabLabel(lyric, carriedLabel) {
-        if (lyric === 'R') return 'sil';
-
-        const sourceLyric = String(lyric || '');
-        const hiragana = toHiragana(sourceLyric.normalize('NFKC'));
-        const characters = Array.from(hiragana);
-        // Search backwards so suffixes such as "あ↑" use the underlying kana.
-        // Non-kana aliases (including + and VC notation) use the preceding label.
-        for (let index = characters.length - 1; index >= 0; index -= 1) {
-            const character = characters[index];
-            if (character === 'ん') return 'N';
-            const vowel = getVowelFromKana(character);
-            if (vowel) return vowel;
-        }
-
-        return carriedLabel || 'sil';
-    }
-
-    function toHiragana(text) {
-        return Array.from(text, character => {
-            const code = character.codePointAt(0);
-            return code >= 0x30A1 && code <= 0x30F6 ? String.fromCodePoint(code - 0x60) : character;
-        }).join('');
-    }
-
-    function getVowelFromKana(character) {
-        const vowelGroups = {
-            a: 'ぁあかがさざただなはばぱまやらわゎゃ',
-            i: 'ぃいきぎしじちぢにひびぴみりゐ',
-            u: 'ぅうくぐすずつづぬふぶぷむゆるゔゅ',
-            e: 'ぇえけげせぜてでねへべぺめれゑ',
-            o: 'ぉおこごそぞとどのほぼぽもよろをょ'
-        };
-        return Object.entries(vowelGroups).find(([, characters]) => characters.includes(character))?.[0] || '';
     }
 
     function triggerDownload(blob, outputFileName) {

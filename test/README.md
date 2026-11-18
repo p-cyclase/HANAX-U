@@ -20,6 +20,22 @@
 
 通常変換用テストプロジェクトの要件と追加手順は、[通常変換テストデータ仕様](../docs/normal-conversion-test-fixtures.md)を参照する。
 
+## 自動テスト
+
+`refactoring-baseline.test.js`は、リファクタリングで振る舞いを変えないための小さな回帰テストである。Node.js標準のテストランナーだけを使い、次の純粋な処理を確認する。
+
+- 4種類のファイル名形式、singerの相対パス、使用できない文字の置換
+- LABラベルのかな探索、休符`R`、母音継続、語頭の`sil`
+- 通常変換の固定BPM、およびUSTX整頓モードのテンポ変更を含むLAB時刻換算
+
+リポジトリのルートで、次のコマンドを実行する。
+
+```powershell
+node --test test/refactoring-baseline.test.js
+```
+
+このテストは、ブラウザ・OpenUtauでの実機確認を置き換えない。公開前の確認は、引き続き[公開前テスト計画](../docs/pre-release-test-plan.md)に従う。
+
 ## 通常変換
 
 ### `normal_success.cink` / `normal_success.vvproj`
