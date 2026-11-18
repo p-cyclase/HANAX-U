@@ -185,7 +185,7 @@ const HANAX_PROSODY_IMPORTER = (() => {
         return moras.length > 0 ? [{ moras }] : [];
     }
 
-    return Object.freeze({ importProject, parseDialogueLines, normalizeVoicevoxAccentPhrases });
+    return Object.freeze({ importProject, parseDialogueLines });
 })();
 
 if (typeof module !== 'undefined' && module.exports) {
