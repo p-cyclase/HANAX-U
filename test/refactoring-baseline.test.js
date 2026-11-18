@@ -1,5 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const yaml = require('../vendor/js-yaml-4.1.0.min.js');
 
 const {
     FILE_NAME_RULES,
@@ -14,6 +17,12 @@ const {
     ticksToLabTimeWithTempos,
     formatLabTime
 } = require('../lab-time.js');
+const {
+    parseUstxText,
+    validateProject,
+    buildResynchronizedOutput,
+    buildLog
+} = require('../ustx-organization.js');
 
 test('ファイル命名規則: 4種類の形式とsingerパスを処理する', () => {
     const options = {
@@ -53,4 +62,75 @@ test('LAB時刻: 通常変換とテンポ変更を含む整頓モードを換算
     ];
     assert.equal(ticksToLabTimeWithTempos(480, tempos, 480), 3_000_000);
     assert.equal(ticksToLabTimeWithTempos(720, tempos, 480), 6_000_000);
+});
+
+function readTestUstx(name) {
+    return fs.readFileSync(path.join(__dirname, name), 'utf8');
+}
+
+function restoreTrackNames(data, originalData) {
+    const restored = yaml.load(yaml.dump(data, { noRefs: true }));
+    restored.tracks.forEach((track, index) => {
+        track.track_name = originalData.tracks[index].track_name;
+    });
+    return restored;
+}
+
+test('USTX整頓: 成功フィクスチャを再命名し、トラック名以外を維持する', () => {
+    const sourceText = readTestUstx('resync_success.ustx');
+    const project = parseUstxText(sourceText, yaml);
+    const output = buildResynchronizedOutput(project, {
+        format: 'number-singer-text',
+        includeLab: true,
+        yaml
+    });
+    const outputData = yaml.load(output.ustxYaml);
+
+    assert.equal(output.tracks.length, project.tracks.length);
+    assert.equal(output.tracks[0].text, project.tracks[0].parts.map(part => part.name).join(''));
+    assert.ok(output.tracks.every(track => track.lab?.labelCount > 0));
+    assert.ok(output.tracks.every(track => /^\d{3}_/.test(track.trackName)));
+    assert.deepEqual(restoreTrackNames(outputData, project.data), project.data);
+});
+
+test('USTX整頓: 警告フィクスチャの特殊音素をLABへ出力する', () => {
+    const project = parseUstxText(readTestUstx('resync_warning.ustx'), yaml);
+    const output = buildResynchronizedOutput(project, {
+        format: 'number',
+        includeLab: true,
+        yaml
+    });
+
+    const lab = output.tracks.flatMap(track => track.lab.content.trim().split('\n'));
+    assert.ok(lab.some(row => row.endsWith(' sil')));
+    assert.ok(lab.some(row => row.endsWith(' a') || row.endsWith(' i') || row.endsWith(' u') || row.endsWith(' e') || row.endsWith(' o')));
+});
+
+test('USTX整頓: 不正なテンポとノート重なりを拒否する', () => {
+    const invalidTempo = yaml.load(readTestUstx('resync_error3.ustx'));
+    assert.throws(() => validateProject(invalidTempo), /テンポ/);
+
+    const overlappingNotes = yaml.load(readTestUstx('resync_error1.ustx'));
+    assert.throws(() => validateProject(overlappingNotes), /重なるノート/);
+});
+
+test('USTX整頓: ログに入力名と出力設定を記録する', () => {
+    const project = parseUstxText(readTestUstx('resync_success.ustx'), yaml);
+    const output = buildResynchronizedOutput(project, {
+        format: 'number-singer',
+        includeLab: false,
+        yaml
+    });
+    const log = buildLog({
+        sourceFileName: 'resync_success.ustx',
+        baseName: 'resync_success',
+        output,
+        includeLab: false,
+        trackNameFormat: 'number-singer',
+        generatedAt: new Date('2026-11-18T00:00:00.000Z')
+    });
+
+    assert.match(log, /file: resync_success\.ustx/);
+    assert.match(log, /track_name_format: number-singer/);
+    assert.match(log, /zip_content: TXTのみ/);
 });
