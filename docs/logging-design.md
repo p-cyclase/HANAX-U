@@ -21,7 +21,7 @@ USTX単体のダウンロードにはログを付けない。セリフ付きZIP�
 
 ## LABの付随ファイル
 
-[口パク用LAB出力仕様](lab-export-specification.md)に基づき、セリフ付きZIP設定には「`.labも出力する`」チェックボックスを置く。初期状態はオフで、従来どおりのZIP構成を維持する。チェックした場合は、`Export/`内の各セリフTXTと同名のLABを追加する。
+[口パク用LAB出力仕様](lab-export-specification.md)に基づき、セリフ付きZIP設定には「`.labも出力する`」チェックボックスを置く。初期状態はオフとし、オフの場合は`Export/`内に各セリフTXTを出力する。チェックした場合は、各セリフTXTと同名のLABを追加する。
 
 ```text
 Export/
