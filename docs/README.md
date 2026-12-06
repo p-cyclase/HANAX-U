@@ -27,6 +27,6 @@
 - [通常変換テストデータ仕様](normal-conversion-test-fixtures.md)
 - [公開前テスト計画](pre-release-test-plan.md)
 - [フレーズ境界しきい値方式：実装・評価記録](phrase-boundary-threshold-evaluation-plan.md)
-- [リファクタリング計画](refactoring-plan.md)：既存機能を変えずにコード構造とテストを段階的に整える計画。
+- [リファクタリング計画・実施記録](refactoring-plan.md)：既存機能を変えずにコード構造とテストを段階的に整えた計画と記録。
 - [開発ロードマップ](development-roadmap.md)
 - [HANAX-U コンセプト](hanax-u-concept.md)
